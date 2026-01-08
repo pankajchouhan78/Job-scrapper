@@ -1,0 +1,37 @@
+# Core Django Framework
+Django
+djangorestframework
+
+# Django Extensions
+django-cors-headers
+django-admin-rangefilter
+django-crontab
+django-model-utils
+
+# PDF Generation (for salary slips)
+weasyprint
+reportlab
+
+# Web Scraping
+beautifulsoup4
+selenium
+requests
+lxml
+
+# Data Processing
+pandas
+numpy
+
+# Document Processing
+aspose-words
+Pillow
+
+# Utilities
+python-dotenv
+python-dateutil
+googletrans==4.0.0rc1
+
+# Development Tools
+isort
+black
+

@@ -1,0 +1,55 @@
+
+# backend/backend/__pycache__/
+# backend/newapp/__pycache__/
+# backend/newapp/migrations/__pycache__/
+# backend/hrm/__pycache__/
+# backend/hrm/migrations/__pycache__/
+# backend/core/__pycache__/
+# backend/core/migrations/__pycache__/
+# backend/hrm/migrations/__pycache__/
+# backend/core/utils/__pycache__/
+# backend/jobs/__pycache__/
+backend/db.sqlite3
+backend/static
+#work
+# backend/backend/__pycache__/
+# backend/jobs/migrations/__pycache__/
+backend/backend/dev1.py
+# backend/core/models/__pycache__/
+# backend/core/migrations/
+# backend/hrm/migrations/
+# backend/jobs/migrations/
+# backend/newapp/migrations/
+
+#Frontend
+reactapp/node_modules
+frontend_resume_builder/node_modules
+__pycache__/
+# testing
+reactapp/coverage
+# production
+# reactapp/build
+
+# testing
+frontend_resume_builder/coverage
+# production
+# frontend_resume_builder/build
+
+
+# misc
+/.DS_Store
+/.env.local
+/.env.development.local
+/.env.test.local
+/.env.production.local
+
+/npm-debug.log*
+/yarn-debug.log*
+/yarn-error.log*
+backend/db.sqlite3
+
+*.log
+*.pot
+*.pyc
+backend/backend/dev.py
+*.pdf
