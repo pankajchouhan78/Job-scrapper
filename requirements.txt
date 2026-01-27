@@ -17,6 +17,9 @@ beautifulsoup4
 selenium
 requests
 lxml
+html5lib
+undetected-chromedriver
+webdriver-manager
 
 # Data Processing
 pandas
@@ -29,7 +32,7 @@ Pillow
 # Utilities
 python-dotenv
 python-dateutil
-googletrans==4.0.0rc1
+googletrans==4.0.0rc1; python_version < "3.13"
 
 # Development Tools
 isort
