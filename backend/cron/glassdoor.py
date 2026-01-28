@@ -1,244 +1,352 @@
+import json
 import os
+import random
 import sys
 import time
 from datetime import datetime
 from typing import Dict, List
 
-import django
-import pandas as pd
+import requests
 from bs4 import BeautifulSoup
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
+
+from cron.cron_utils import get_driver
+
+# List of realistic user agents
+USER_AGENTS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
+]
 
 
 def setup_django():
     current_dir = os.path.dirname(os.path.abspath(__file__))
     backend_dir = os.path.dirname(current_dir)
     sys.path.append(backend_dir)
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "jobscraper.settings")
+    import django
     django.setup()
 
 
 class GlassdoorJobScraper:
-    def __init__(self, headless: bool = True, credentials_file: str = None):
+    def __init__(self, headless: bool = True):
         self.headless = headless
-        self.base_url = "https://www.glassdoor.co.in"
+        self.base_url = "https://www.glassdoor.com"  # Use .com instead of .co.in
         self.driver = None
         self.scrapper_model = None
         self.cron_record = None
-        if credentials_file is None:
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            credentials_file = os.path.join(current_dir, "python-jobs-387510-6cdc092003a3.json")
-        self.credentials_file = credentials_file
 
     def setup_driver(self):
-        options = webdriver.ChromeOptions()
-        if self.headless:
-            options.add_argument("--headless=new")
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-dev-shm-usage")
-        options.add_argument("--disable-blink-features=AutomationControlled")
-
-        service = Service(ChromeDriverManager().install())
-        self.driver = webdriver.Chrome(service=service, options=options)
-        print("✅ Chrome driver initialized")
-
-    def get_existing_urls_from_sheets(self) -> List[str]:
+        """Initialize Chrome driver with undetected_chromedriver for anti-bot bypass"""
         try:
-            if not os.path.exists(self.credentials_file):
-                print(f"⚠️  Google credentials not found")
-                return []
-
-            import gspread as gs
-
-            gc = gs.service_account(filename=self.credentials_file)
-            sh = gc.open_by_url(
-                "https://docs.google.com/spreadsheets/d/1aQhRn1Ju_5Cwi_YWG5TnjUGemUiKkdq1-HIVqDTKSX8/edit#gid=0"
+            # Try to use undetected_chromedriver first
+            self.driver = get_driver(
+                driver_type="uc",  # Use undetected_chromedriver
+                headless=self.headless,
+                return_options=False,
+                user_agent=random.choice(USER_AGENTS),
+                extra_args=[
+                    "--disable-gpu",
+                    "--window-size=1920,1080",
+                    "--start-maximized",
+                    "--disable-extensions",
+                    "--disable-infobars",
+                ],
+                uc_use_subprocess=False,
             )
-            ws = sh.worksheet("Sheet1")
-            df = pd.DataFrame(ws.get_all_records())
-            return df["APPLY URL"].tolist() if "APPLY URL" in df.columns else []
+            print("✅ Chrome driver initialized (undetected mode)")
         except Exception as e:
-            print(f"⚠️  Could not fetch existing URLs: {str(e)}")
-            return []
+            print(f"⚠️  UC driver failed, falling back to regular driver: {e}")
+            self.driver = get_driver(
+                headless=self.headless,
+                return_options=False,
+                prefer_webdriver_manager=True,
+                user_agent=random.choice(USER_AGENTS),
+            )
+            print("✅ Chrome driver initialized (regular mode)")
 
-    def save_to_google_sheets(self, jobs_data: Dict):
+    def random_delay(self, min_sec: float = 1.0, max_sec: float = 3.0):
+        """Add random delay to mimic human behavior"""
+        delay = random.uniform(min_sec, max_sec)
+        time.sleep(delay)
+
+    def scroll_page(self):
+        """Scroll page to mimic human behavior"""
         try:
-            if not os.path.exists(self.credentials_file):
-                return
+            # Scroll down slowly
+            for _ in range(3):
+                self.driver.execute_script("window.scrollBy(0, 300);")
+                self.random_delay(0.5, 1.0)
+            # Scroll back up a bit
+            self.driver.execute_script("window.scrollBy(0, -200);")
+            self.random_delay(0.5, 1.0)
+        except Exception:
+            pass
 
-            from google.oauth2 import service_account
-            from googleapiclient.discovery import build
+    def save_to_django(self, data_list: List[Dict]) -> int:
+        """Save jobs to Django database via API"""
+        if not data_list:
+            print("⚠️  No jobs to save")
+            return 0
 
-            SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
-            credentials = service_account.Credentials.from_service_account_file(
-                self.credentials_file, scopes=SCOPES
-            )
-            spreadsheet_service = build("sheets", "v4", credentials=credentials)
-            spreadsheet_id = "1aQhRn1Ju_5Cwi_YWG5TnjUGemUiKkdq1-HIVqDTKSX8"
+        try:
+            json_data = json.dumps(data_list)
+            headers = {"Content-Type": "application/json"}
 
-            df = pd.DataFrame(jobs_data)
-            body = {"values": df.values.tolist()}
-            spreadsheet_service.spreadsheets().values().append(
-                spreadsheetId=spreadsheet_id,
-                body=body,
-                valueInputOption="USER_ENTERED",
-                range="sheet1",
-            ).execute()
-            print("✅ Saved to Google Sheets")
+            try:
+                from cron.cron_utils.constants import Constants
+                api_url = getattr(
+                    Constants, "JOB_POST_API_LOCAL", "http://127.0.0.1:8000/scraping/alljobs/"
+                )
+            except Exception:
+                api_url = "http://127.0.0.1:8000/scraping/alljobs/"
+
+            response = requests.post(api_url, data=json_data, headers=headers, timeout=30)
+
+            if response.status_code in [200, 201]:
+                result = response.json()
+                jobs_created = result.get("jobs_created", len(data_list))
+                print(f"✅ Saved {jobs_created} jobs to Django database")
+                return jobs_created
+            else:
+                print(f"⚠️  API returned status {response.status_code}: {response.text}")
+                return 0
+
+        except requests.exceptions.RequestException as e:
+            print(f"⚠️  Error saving to Django: {e}")
+            return 0
+
+    def wait_for_cloudflare(self, max_wait: int = 30) -> bool:
+        """Wait for Cloudflare challenge to complete"""
+        print("⏳ Waiting for Cloudflare challenge...")
+        start_time = time.time()
+        while time.time() - start_time < max_wait:
+            title = self.driver.title.lower() if self.driver.title else ""
+            if "just a moment" not in title and "checking" not in title:
+                print("✅ Cloudflare challenge passed")
+                return True
+            time.sleep(2)
+        print("⚠️  Cloudflare challenge timeout")
+        return False
+
+    def perform_search(self, query: str) -> bool:
+        """Perform search using the search box like a human would"""
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.common.keys import Keys
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.support import expected_conditions as EC
+
+        try:
+            # Try to find and use the search box
+            search_selectors = [
+                (By.ID, "searchBar-jobTitle"),
+                (By.CSS_SELECTOR, "input[data-test='search-bar-keyword-input']"),
+                (By.CSS_SELECTOR, "input[placeholder*='job title']"),
+                (By.CSS_SELECTOR, "input[name='sc.keyword']"),
+            ]
+
+            search_box = None
+            for by, selector in search_selectors:
+                try:
+                    search_box = WebDriverWait(self.driver, 5).until(
+                        EC.presence_of_element_located((by, selector))
+                    )
+                    if search_box:
+                        break
+                except:
+                    continue
+
+            if not search_box:
+                print("⚠️  Could not find search box")
+                return False
+
+            # Clear and type search query like a human
+            search_box.clear()
+            self.random_delay(0.5, 1)
+
+            for char in query:
+                search_box.send_keys(char)
+                time.sleep(random.uniform(0.05, 0.15))
+
+            self.random_delay(1, 2)
+            search_box.send_keys(Keys.RETURN)
+            print(f"✅ Submitted search for: {query}")
+            return True
+
         except Exception as e:
-            print(f"⚠️  Could not save to Google Sheets: {str(e)}")
+            print(f"⚠️  Error performing search: {e}")
+            return False
 
     def scrape(self, query: str = "python", location: str = "remote") -> Dict:
-        from jobs.models import Cron, Job, Scrapper
-
         try:
-            self.scrapper_model, _ = Scrapper.objects.get_or_create(name="glassdoor")
-            self.cron_record = Cron.objects.create(name="Glassdoor Scraper", data={})
-            print(f"✅ Created Cron record: {self.cron_record.id}")
-
             print("🔧 Initializing Chrome driver...")
             self.setup_driver()
 
-            search_url = (
-                f"{self.base_url}/Job/{location}-{query}-jobs-SRCH_IL.0,6_IS12563_KO7,24.htm"
-            )
-            print(f"🌐 Navigating to: {search_url}")
-            self.driver.get(search_url)
-            time.sleep(5)
+            # First visit the homepage
+            print("📍 Visiting homepage first...")
+            self.driver.get(self.base_url)
+
+            # Wait for Cloudflare challenge
+            if not self.wait_for_cloudflare(max_wait=60):
+                print("🚫 Could not bypass Cloudflare protection")
+                self.driver.quit()
+                return {
+                    "success": False,
+                    "message": "Cloudflare protection active",
+                    "jobs_found": 0,
+                    "jobs_saved": 0,
+                    "error": "CLOUDFLARE",
+                }
+
+            self.random_delay(3, 5)
+            self.scroll_page()
+
+            # Try to perform search using the search box
+            print(f"🔍 Searching for {query} jobs...")
+            if not self.perform_search(query):
+                # Fallback to direct URL
+                search_url = f"{self.base_url}/Job/jobs.htm?sc.keyword={query}"
+                print(f"📍 Falling back to direct URL: {search_url}")
+                self.driver.get(search_url)
+
+            # Wait for results to load
+            self.random_delay(5, 8)
+            self.wait_for_cloudflare(max_wait=30)
+
+            # Scroll to mimic human behavior
+            self.scroll_page()
 
             html_content = self.driver.page_source
             soup = BeautifulSoup(html_content, "html5lib")
 
-            existing_urls = self.get_existing_urls_from_sheets()
-            recent_dates = [
-                "1d",
-                "2d",
-                "3d",
-                "1 day ago",
-                "2 days ago",
-                "3 days ago",
-                "4 days ago",
-                "5 days",
-            ]
+            recent_dates = ["1d", "2d", "3d", "4d", "5d", "1 day ago", "2 days ago",
+                          "3 days ago", "4 days ago", "5 days ago", "Today", "Just posted"]
 
             jobs_found = 0
-            jobs_saved = 0
-            jobs_data = {
-                "company_name": [],
-                "job_title": [],
-                "apply_url": [],
-                "release_date": [],
-                "scrapper": [],
-                "scraper_date": [],
-                "location": [],
-            }
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            data_list = []
+            existing_urls = []
 
-            try:
-                article = soup.find("article", attrs={"class": "p-0 css-1ez0wsz exy0tjh1"})
-                if not article:
-                    print("🚫 Glassdoor is blocking automated access")
-                    return {
-                        "success": False,
-                        "message": "Glassdoor is blocking",
-                        "jobs_found": 0,
-                        "jobs_saved": 0,
-                        "error": "BLOCKED",
-                    }
+            # Try multiple selectors for job listings (Glassdoor changes their HTML frequently)
+            job_containers = None
+            selectors_to_try = [
+                ("ul", {"class": "JobsList_jobsList__lqjTr"}),
+                ("ul", {"class": "JobsList_jobsList"}),
+                ("div", {"class": "JobsList"}),
+                ("article", {}),
+            ]
 
-                job_listings = article.ul.find_all("li")
-                print(f"📊 Found {len(job_listings)} job listings")
+            for tag, attrs in selectors_to_try:
+                container = soup.find(tag, attrs=attrs) if attrs else soup.find(tag)
+                if container:
+                    job_containers = container.find_all("li") or container.find_all("div", recursive=False)
+                    if job_containers and len(job_containers) > 0:
+                        print(f"✅ Found job container using: {tag} {attrs}")
+                        break
 
-                for listing in job_listings:
-                    jobs_found += 1
-                    try:
-                        apply_link = listing.find("a")["href"]
-                        apply_url = self.base_url + apply_link
+            if not job_containers:
+                # Check if we're blocked
+                if "captcha" in html_content.lower() or "blocked" in html_content.lower():
+                    print("🚫 Glassdoor is blocking automated access (CAPTCHA detected)")
+                else:
+                    print("🚫 Could not find job listings - page structure may have changed")
+                    # Save HTML for debugging
+                    print(f"📄 Page title: {soup.title.string if soup.title else 'No title'}")
 
-                        if apply_url in existing_urls:
-                            continue
+                self.driver.quit()
+                return {
+                    "success": False,
+                    "message": "Glassdoor is blocking or page structure changed",
+                    "jobs_found": 0,
+                    "jobs_saved": 0,
+                    "error": "BLOCKED",
+                }
 
-                        try:
-                            date = listing.find(
-                                "div", attrs={"class": "d-flex align-items-end pl-std css-1vfumx3"}
-                            ).text.strip()
-                        except:
-                            try:
-                                date = listing.find(
-                                    "div",
-                                    attrs={"class": "d-flex align-items-end ml-xsm listing-age"},
-                                ).text.strip()
-                            except:
-                                date = "Unknown"
+            print(f"📊 Found {len(job_containers)} potential job listings")
 
-                        if (
-                            date not in recent_dates
-                            and any(chr.isdigit() for chr in date)
-                            and "h" not in date
-                        ):
-                            continue
-
-                        try:
-                            company = listing.find(
-                                "a", attrs={"class": "css-l2wjgv e1n63ojh0 jobLink"}
-                            ).text.strip()
-                        except:
-                            try:
-                                company = listing.find(
-                                    "div", attrs={"class": "ml-xsm job-search-1bgdn7m"}
-                                ).text.strip()
-                            except:
-                                company = "Unknown"
-
-                        try:
-                            title = listing.find(
-                                "div", attrs={"class": "job-title mt-xsm"}
-                            ).text.strip()
-                        except:
-                            try:
-                                title = listing.find(
-                                    "a", attrs={"class": "jobLink css-1rd3saf eigr9kq2"}
-                                ).text.strip()
-                            except:
-                                title = "Unknown"
-
-                        Job.objects.create(
-                            company_name=company,
-                            job_title=title,
-                            apply_url=apply_url,
-                            release_date=datetime.now().date(),
-                            scrapper=self.scrapper_model,
-                            location=location,
-                        )
-                        jobs_saved += 1
-                        print(f"✅ Saved: {title} at {company}")
-
-                        jobs_data["company_name"].append(company)
-                        jobs_data["job_title"].append(title)
-                        jobs_data["apply_url"].append(apply_url)
-                        jobs_data["release_date"].append(date)
-                        jobs_data["scrapper"].append("glassdoor")
-                        jobs_data["scraper_date"].append(now)
-                        jobs_data["location"].append(location)
-
-                    except Exception as e:
-                        print(f"⚠️  Error parsing job: {str(e)}")
+            for listing in job_containers:
+                try:
+                    # Try to find job link
+                    link_elem = listing.find("a", href=True)
+                    if not link_elem:
                         continue
 
-                if jobs_saved > 0:
-                    self.save_to_google_sheets(jobs_data)
+                    href = link_elem.get("href", "")
+                    if not href or "/job-listing/" not in href.lower() and "/partner/" not in href.lower():
+                        continue
 
-            except Exception as e:
-                print(f"❌ Error parsing page: {str(e)}")
+                    apply_url = href if href.startswith("http") else self.base_url + href
+
+                    if apply_url in existing_urls:
+                        continue
+                    existing_urls.append(apply_url)
+
+                    jobs_found += 1
+
+                    # Extract job title
+                    title = "Unknown"
+                    title_selectors = [
+                        ("a", {"data-test": "job-title"}),
+                        ("a", {"class": "JobCard_jobTitle"}),
+                        ("div", {"class": "job-title"}),
+                    ]
+                    for tag, attrs in title_selectors:
+                        elem = listing.find(tag, attrs=attrs)
+                        if elem and elem.text.strip():
+                            title = elem.text.strip()
+                            break
+                    if title == "Unknown" and link_elem.text.strip():
+                        title = link_elem.text.strip()
+
+                    # Extract company name
+                    company = "Unknown"
+                    company_selectors = [
+                        ("span", {"class": "EmployerProfile_compactEmployerName"}),
+                        ("div", {"class": "employer-name"}),
+                        ("span", {"data-test": "employer-name"}),
+                    ]
+                    for tag, attrs in company_selectors:
+                        elem = listing.find(tag, attrs=attrs)
+                        if elem and elem.text.strip():
+                            company = elem.text.strip()
+                            break
+
+                    # Extract location
+                    job_location = location
+                    loc_selectors = [
+                        ("div", {"data-test": "emp-location"}),
+                        ("span", {"class": "location"}),
+                    ]
+                    for tag, attrs in loc_selectors:
+                        elem = listing.find(tag, attrs=attrs)
+                        if elem and elem.text.strip():
+                            job_location = elem.text.strip()
+                            break
+
+                    job_data = {
+                        "company_name": company,
+                        "job_title": title,
+                        "apply_url": apply_url,
+                        "release_date": datetime.now().strftime("%Y-%m-%d"),
+                        "skill": "",
+                        "location": job_location,
+                        "image": "",
+                        "scraper": "Glassdoor",
+                        "company_url": "",
+                    }
+                    data_list.append(job_data)
+                    print(f"✓ Found: {title} at {company}")
+
+                except Exception as e:
+                    continue
+
+            # Save to Django via API
+            jobs_saved = 0
+            if data_list:
+                jobs_saved = self.save_to_django(data_list)
 
             self.driver.quit()
             print("🔒 Browser closed")
-
-            self.cron_record.data = {"jobs_found": jobs_found, "jobs_saved": jobs_saved}
-            self.cron_record.is_completed = True
-            self.cron_record.save()
 
             print(f"\n✅ Glassdoor scraping completed!")
             print(f"Jobs found: {jobs_found}")
@@ -254,11 +362,10 @@ class GlassdoorJobScraper:
         except Exception as e:
             print(f"❌ Error during scraping: {str(e)}")
             if self.driver:
-                self.driver.quit()
-            if self.cron_record:
-                self.cron_record.data = {"error": str(e)}
-                self.cron_record.is_completed = True
-                self.cron_record.save()
+                try:
+                    self.driver.quit()
+                except:
+                    pass
             return {
                 "success": False,
                 "message": f"Error: {str(e)}",

@@ -1,46 +1,34 @@
-import alljobs
-import arc
-import dicsjob
-import djangogigs
-import job_by_workable
-import jobgether
-import pandas as pd
-import pythonorg
-import remotepython
-import remotive
-import skipthedriver
-import skyworker
-import solid_jobs
-import talent
-import weworkremotely
-from bs4 import BeautifulSoup
-from selenium import webdriver
+"""Manual/local smoke runner for cron scrapers.
 
-alljobs.alljobs()
-print("alljobs.alljobs")
-arc.arc()
-print("arc.arc")
-dicsjob.disc()
-print("dicsjob.disc")
-djangogigs.djangogigs()
-print("dicsjob.djangogigs")
-job_by_workable.jobbyworkable()
-print("job_by_workable.jobbyworkable")
-jobgether.jobgether()
-print("jobgether.jobgether")
-pythonorg.pythonorg()
-print("pythonorg.pythonorg")
-remotepython.remotepython()
-print("remotepython.remotepython()")
-remotive.remotive()
-print("remotive.remotive()")
-skyworker.skywoker()
-print("skyworker.skywoker()")
-solid_jobs.solidjobs()
-print("solid_jobs.solidjobs()")
-talent.talent()
-print("talent.talent")
-weworkremotely.weworkermotely()
-print("weworkremotely.weworkerm")
-skipthedriver.skipthedriver()
-print("skipthedriver.skipthedriver()")
+This file used to import modules incorrectly (e.g. `import alljobs`) which fails
+when executed as `python -m cron.test`. It is intentionally defensive now.
+
+Run:
+    (from backend/) python -m cron.test
+"""
+
+from __future__ import annotations
+
+import importlib
+
+
+def _try_call(dotted: str):
+    """Import and call a no-arg function by dotted path, printing failures."""
+    try:
+        mod_name, fn_name = dotted.rsplit(".", 1)
+        mod = importlib.import_module(mod_name)
+        fn = getattr(mod, fn_name)
+        fn()
+        print(f"✅ {dotted}")
+    except Exception as e:
+        print(f"❌ {dotted}: {e}")
+
+
+if __name__ == "__main__":
+    # Keep this list small/explicit; running all scrapers in one process is slow.
+    _try_call("cron.alljobs.alljobs")
+    _try_call("cron.djangogigs.djangogigs")
+    _try_call("cron.remotive.remotive")
+    _try_call("cron.skyworker.skywoker")
+    _try_call("cron.talent.talent")
+    _try_call("cron.weworkremotely.weworkermotely")

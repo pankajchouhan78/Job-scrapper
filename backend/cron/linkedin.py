@@ -2,23 +2,13 @@ import time
 
 import pandas as pd
 from bs4 import BeautifulSoup
-from selenium import webdriver
 from selenium.webdriver.common.by import By
+
+from cron.cron_utils import get_driver
 
 
 def linkedin():
-    driver_location = "/usr/bin/chromedriver"
-    # driver_location = r"C:\\Users\\developer\\OneDrive\\Documents\\Programs"
-    binary_location = "/usr/bin/google-chrome"
-    options = webdriver.ChromeOptions()
-    # options.add_argument("--headless")
-    # options.add_argument("--start-maximized")
-    # options.add_argument("--window-size=1920,1080")
-    # options.add_argument('--no-sandbox')
-    # options.add_argument("--disable-dev-shm-usage")
-    options.binary_location = binary_location
-
-    driver = webdriver.Chrome(executable_path=driver_location)  # ,chrome_options=options)
+    driver = get_driver(headless=False, return_options=False)
     driver.maximize_window()
     driver.implicitly_wait(10)
     driver.get("https://linkedin.com")

@@ -3,7 +3,6 @@ import json
 import time
 
 import requests
-import undetected_chromedriver as uc
 from bs4 import BeautifulSoup
 from cron.cron_utils.constants import Constants, UrlConstants
 from cron.cron_utils.get_release_date_and_skills import (

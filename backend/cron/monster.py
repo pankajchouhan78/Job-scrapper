@@ -3,8 +3,8 @@ import time
 
 from bs4 import BeautifulSoup
 from cron.cron_utils.constants import Constants, UrlConstants
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
+
+from cron.cron_utils import get_driver
 
 
 def monster_jobs():
@@ -13,14 +13,12 @@ def monster_jobs():
     driver_location = r"C:\Tools\chromedriver\chromedriver-win64\chromedriver.exe"
     binary_location = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
-    options = webdriver.ChromeOptions()
-    # options.add_argument("--headless=new")  # Uncomment for headless mode
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.binary_location = binary_location
-
-    service = Service(driver_location)
-    driver = webdriver.Chrome(service=service, options=options)
+    driver = get_driver(
+        headless=False,
+        return_options=False,
+        binary_location=binary_location,
+        driver_location=driver_location,
+    )
 
     base_url = "https://www.monster.com"
     start_url = "https://www.monster.com/jobs/search?q=Python+Developer&where=Remote&page=1&recency=last+2+days&so=m.h.sh"
@@ -133,8 +131,8 @@ def monster_jobs():
     print("💾 Saved to monster_jobs.json")
 
 
-# if __name__ == "__main__":
-#     monster_jobs()
+if __name__ == "__main__":
+    monster_jobs()
 
 
 # Facing access related issues

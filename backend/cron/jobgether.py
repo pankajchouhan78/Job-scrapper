@@ -5,7 +5,6 @@ import sys
 import time
 from datetime import datetime
 
-import undetected_chromedriver as uc
 from cron.cron_utils.constants import Constants, UrlConstants
 from cron.cron_utils.get_release_date_and_skills import (
     get_driver,

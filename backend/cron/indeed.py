@@ -7,15 +7,16 @@ from typing import Dict, List, Optional
 import django
 import pandas as pd
 from bs4 import BeautifulSoup
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
+from bs4.exceptions import FeatureNotFound
+
+from cron.cron_utils import get_driver
 
 
 def setup_django():
     current_dir = os.path.dirname(os.path.abspath(__file__))
     backend_dir = os.path.dirname(current_dir)
     sys.path.append(backend_dir)
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "jobscraper.settings")
     django.setup()
 
 
@@ -50,82 +51,31 @@ class IndeedJobScraper:
                 pass
 
     def setup_driver(self):
+        """Initialize Chrome driver with shared factory (UC preferred)."""
         try:
-            # Try undetected-chromedriver first (best for avoiding detection)
-            import undetected_chromedriver as uc
-
-            options = uc.ChromeOptions()
-            # Specify Chrome binary location
-            options.binary_location = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-
-            if self.headless:
-                options.add_argument("--headless=new")  # New headless mode
-            else:
-                options.add_argument("--start-maximized")
-
-            # Minimal arguments for better stealth
-            options.add_argument("--disable-blink-features=AutomationControlled")
-            options.add_argument("--disable-notifications")
-
-            # Use undetected chromedriver without custom driver path (let it manage itself)
-            # use_subprocess=False prevents handle errors on Windows
-            self.driver = uc.Chrome(options=options, version_main=142, use_subprocess=False)
-
-            # Monkey-patch the __del__ method to prevent handle errors on Windows
-            original_del = self.driver.__class__.__del__
-
-            def safe_del(self_driver):
-                try:
-                    original_del(self_driver)
-                except (OSError, Exception):
-                    # Silently ignore cleanup errors
-                    pass
-
-            self.driver.__class__.__del__ = safe_del
-
-            print("✅ Using undetected-chromedriver (anti-detection enabled)")
-
-        except ImportError:
-            # Fallback to regular Selenium with anti-detection settings
-            print("⚠️  undetected-chromedriver not installed, using regular Selenium")
-            print("💡 Install it: pip install undetected-chromedriver")
-
-            options = webdriver.ChromeOptions()
-            # Specify Chrome binary location
-            options.binary_location = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-
-            if self.headless:
-                options.add_argument("--headless=new")
-
-            # Anti-detection settings
-            options.add_argument("--no-sandbox")
-            options.add_argument("--disable-dev-shm-usage")
-            options.add_argument("--disable-blink-features=AutomationControlled")
-            options.add_argument("--disable-gpu")
-            options.add_argument("--window-size=1920,1080")
-            options.add_experimental_option("excludeSwitches", ["enable-automation"])
-            options.add_experimental_option("useAutomationExtension", False)
-
-            # Random user agent
             user_agents = [
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             ]
-            import random
 
-            options.add_argument(f"user-agent={random.choice(user_agents)}")
+            extra_args = ["--disable-notifications"]
+            if not self.headless:
+                extra_args.append("--start-maximized")
 
-            service = Service(
-                r"C:\WebDrivers\chromedriver-win64\chromedriver.exe",
-                log_output=os.path.join(os.path.dirname(__file__), "chromedriver.log"),
+            self.driver = get_driver(
+                driver_type="uc",
+                headless=self.headless,
+                return_options=False,
+                binary_location_candidates=[r"C:\Program Files\Google\Chrome\Application\chrome.exe"],
+                user_agent=user_agents,
+                extra_args=extra_args,
+                uc_version_main=142,
+                uc_use_subprocess=False,
             )
-            self.driver = webdriver.Chrome(service=service, options=options)
-
-            # Remove webdriver property
-            self.driver.execute_script(
-                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
-            )
-            print("✅ Using regular Selenium with anti-detection settings")
+            print("✅ Chrome driver initialized")
+        except Exception as e:
+            print(f"❌ Error initializing Chrome driver: {e}")
+            raise
 
     def get_existing_urls_from_sheets(self) -> List[str]:
         try:
@@ -570,7 +520,10 @@ class IndeedJobScraper:
 
             # Parse HTML
             html_content = self.driver.page_source
-            soup = BeautifulSoup(html_content, "html5lib")
+            try:
+                soup = BeautifulSoup(html_content, "html5lib")
+            except FeatureNotFound:
+                soup = BeautifulSoup(html_content, "html.parser")
 
             # Save HTML for debugging
             debug_file = os.path.join(os.path.dirname(__file__), "indeed_debug.html")
@@ -663,7 +616,10 @@ class IndeedJobScraper:
 
                     # Parse HTML
                     html_content = self.driver.page_source
-                    soup = BeautifulSoup(html_content, "html5lib")
+                    try:
+                        soup = BeautifulSoup(html_content, "html5lib")
+                    except FeatureNotFound:
+                        soup = BeautifulSoup(html_content, "html.parser")
 
                 # Extract jobs from current page
                 print(f"🔍 Extracting jobs from page {page_num + 1}...")

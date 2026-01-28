@@ -44,9 +44,24 @@ class Command(BaseCommand):
             self.stdout.write(f"Jobs saved: {result['jobs_saved']}")
         else:
             self.stdout.write(self.style.ERROR(f"❌ {result['message']}"))
-            if result.get("error") == "BLOCKED":
+            if result.get("error") in ["BLOCKED", "CLOUDFLARE"]:
                 self.stdout.write(
-                    self.style.WARNING("\n💡 Glassdoor is blocking. Use other scrapers.")
+                    self.style.WARNING("\n💡 Glassdoor uses Cloudflare protection which is very difficult to bypass.")
+                )
+                self.stdout.write(
+                    self.style.WARNING("   Try these alternatives:")
+                )
+                self.stdout.write(
+                    self.style.WARNING("   - python manage.py scrape_arc")
+                )
+                self.stdout.write(
+                    self.style.WARNING("   - python manage.py scrape_indeed")
+                )
+                self.stdout.write(
+                    self.style.WARNING("   - python -m cron.alljobs")
+                )
+                self.stdout.write(
+                    self.style.WARNING("   - python -m cron.remotive")
                 )
 
         self.stdout.write(self.style.SUCCESS("=" * 70))

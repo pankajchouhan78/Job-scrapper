@@ -6,16 +6,15 @@ from datetime import datetime
 from typing import Dict, List
 
 import django
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
+
+from cron.cron_utils import get_driver
 
 
 def setup_django():
     current_dir = os.path.dirname(os.path.abspath(__file__))
     backend_dir = os.path.dirname(current_dir)
     sys.path.append(backend_dir)
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "jobscraper.settings")
     django.setup()
 
 
@@ -29,19 +28,10 @@ class DiceJobScraper:
         self.cron_record = None
 
     def setup_driver(self):
-        options = webdriver.ChromeOptions()
-        if self.headless:
-            options.add_argument("--headless=new")
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-dev-shm-usage")
-        options.add_argument("--disable-blink-features=AutomationControlled")
-        options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        options.add_experimental_option("useAutomationExtension", False)
-
-        service = Service(ChromeDriverManager().install())
-        self.driver = webdriver.Chrome(service=service, options=options)
-        self.driver.execute_script(
-            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        self.driver = get_driver(
+            headless=self.headless,
+            return_options=False,
+            prefer_webdriver_manager=True,
         )
 
     def setup_django_models(self):

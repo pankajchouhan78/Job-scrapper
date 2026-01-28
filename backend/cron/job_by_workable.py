@@ -13,7 +13,6 @@ warnings.filterwarnings("ignore", category=UserWarning, message="pkg_resources i
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 import copy
 
-import undetected_chromedriver as uc
 from cron.cron_utils.constants import Constants, UrlConstants
 from cron.cron_utils.get_release_date_and_skills import (
     get_driver,

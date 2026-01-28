@@ -3,42 +3,29 @@ Arc.dev Job Scraper
 Scrapes remote job listings from Arc.dev with support for different technologies
 """
 
-import os
+import json
 import platform
-import sys
 import time
 from typing import Dict, List
 
-import pandas as pd
+import requests
 
-# Django setup
-current_dir = os.path.dirname(os.path.abspath(__file__))
-backend_dir = os.path.dirname(current_dir)
-sys.path.insert(0, backend_dir)
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
-
-import django
-
-django.setup()
-
-import undetected_chromedriver as uc
+try:
+    import undetected_chromedriver as uc
+except ModuleNotFoundError:  # optional dependency
+    uc = None
 from bs4 import BeautifulSoup
-from selenium.webdriver.chrome.options import Options
+
+from cron.cron_utils import get_driver
 
 
 class ArcJobScraper:
-    """Arc.dev job scraper with Google Sheets integration"""
+    """Arc.dev job scraper with Django API integration"""
 
-    def __init__(self, headless: bool = True, credentials_file: str = None):
+    def __init__(self, headless: bool = True):
         self.base_url = "https://arc.dev/remote-jobs"
         self.headless = headless
         self.driver = None
-
-        # Google Sheets credentials
-        if credentials_file is None:
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            credentials_file = os.path.join(current_dir, "python-jobs-387510-6cdc092003a3.json")
-        self.credentials_file = credentials_file
 
         # Technology mapping for Arc.dev
         self.tech_mapping = {
@@ -80,21 +67,14 @@ class ArcJobScraper:
         try:
             print("🔧 Initializing Chrome driver...")
 
-            options = Options()
-            if self.headless:
-                options.add_argument("--headless=new")
-
-            options.add_argument("--no-sandbox")
-            options.add_argument("--disable-dev-shm-usage")
-            options.add_argument("--disable-blink-features=AutomationControlled")
-            options.add_argument("--disable-gpu")
-            options.add_argument("--window-size=1920,1080")
-            options.add_argument(
-                "user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            self.driver = get_driver(
+                driver_type="uc" if uc is not None else "",
+                headless=self.headless,
+                return_options=False,
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                extra_args=["--disable-gpu", "--window-size=1920,1080"],
+                uc_use_subprocess=False,
             )
-
-            # Use undetected-chromedriver for better compatibility
-            self.driver = uc.Chrome(options=options, use_subprocess=False)
 
             # Apply Windows cleanup patch
             self._patch_chrome_cleanup()
@@ -105,73 +85,57 @@ class ArcJobScraper:
             print(f"❌ Error initializing Chrome driver: {e}")
             raise
 
-    def get_existing_urls_from_sheets(self) -> List[str]:
-        """Load existing job URLs from Google Sheets"""
+    def save_to_django(self, jobs_data: Dict) -> int:
+        """Save jobs to Django database via API"""
         try:
-            if not os.path.exists(self.credentials_file):
-                print(f"⚠️  Google credentials not found: {self.credentials_file}")
-                return []
+            # Convert dict of lists to list of dicts
+            data_list = []
+            num_jobs = len(jobs_data.get("company_name", []))
 
-            import gspread as gs
-            import pandas as pd
+            for i in range(num_jobs):
+                job = {
+                    "company_name": jobs_data["company_name"][i],
+                    "job_title": jobs_data["job_title"][i],
+                    "apply_url": jobs_data["apply_url"][i],
+                    "release_date": jobs_data["release_date"][i],
+                    "skill": jobs_data["skill"][i],
+                    "location": jobs_data["location"][i],
+                    "image": jobs_data["image"][i],
+                    "scraper": jobs_data["scraper"][i],
+                    "company_url": jobs_data["company_url"][i],
+                }
+                data_list.append(job)
 
-            gc = gs.service_account(filename=self.credentials_file)
-            sh = gc.open_by_url(
-                "https://docs.google.com/spreadsheets/d/1aQhRn1Ju_5Cwi_YWG5TnjUGemUiKkdq1-HIVqDTKSX8/edit#gid=0"
-            )
-            ws = sh.worksheet("Sheet1")
-            df = pd.DataFrame(ws.get_all_records())
+            if not data_list:
+                print("⚠️  No jobs to save")
+                return 0
 
-            if "APPLY URL" in df.columns:
-                return df["APPLY URL"].tolist()
-            return []
+            json_data = json.dumps(data_list)
+            headers = {"Content-Type": "application/json"}
 
-        except Exception as e:
-            print(f"⚠️  Error loading Google Sheets: {e}")
-            return []
+            try:
+                from cron.cron_utils.constants import Constants
 
-    def save_to_google_sheets(self, jobs_data: Dict):
-        """Save jobs to Google Sheets"""
-        try:
-            if not os.path.exists(self.credentials_file):
-                print(f"⚠️  Google credentials not found, skipping Sheets save")
-                return
+                api_url = getattr(
+                    Constants, "JOB_POST_API_LOCAL", "http://127.0.0.1:8000/scraping/alljobs/"
+                )
+            except Exception:
+                api_url = "http://127.0.0.1:8000/scraping/alljobs/"
 
-            import pandas as pd
-            from google.oauth2 import service_account
-            from googleapiclient.discovery import build
+            response = requests.post(api_url, data=json_data, headers=headers, timeout=30)
 
-            SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
-            credentials = service_account.Credentials.from_service_account_file(
-                self.credentials_file, scopes=SCOPES
-            )
+            if response.status_code == 200 or response.status_code == 201:
+                result = response.json()
+                jobs_created = result.get("jobs_created", len(data_list))
+                print(f"✅ Saved {jobs_created} jobs to Django database")
+                return jobs_created
+            else:
+                print(f"⚠️  API returned status {response.status_code}: {response.text}")
+                return 0
 
-            # Create DataFrame
-            df = pd.DataFrame(jobs_data)
-            df.columns = [
-                "COMPANY NAME",
-                "JOB TITLE",
-                "APPLY URL",
-                "RELEASE DATE",
-                "SKILL",
-                "LOCATION",
-                "IMAGE",
-                "SCRAPER",
-                "COMPANY URL",
-            ]
-
-            service = build("sheets", "v4", credentials=credentials)
-            service.spreadsheets().values().append(
-                spreadsheetId="1aQhRn1Ju_5Cwi_YWG5TnjUGemUiKkdq1-HIVqDTKSX8",
-                body={"values": df.values.tolist()},
-                valueInputOption="USER_ENTERED",
-                range="sheet1",
-            ).execute()
-
-            print(f"✅ Updated Google Sheets with {len(df)} jobs")
-
-        except Exception as e:
-            print(f"⚠️  Error saving to Google Sheets: {e}")
+        except requests.exceptions.RequestException as e:
+            print(f"⚠️  Error saving to Django: {e}")
+            return 0
 
     def build_url(self, query: str = "python", page: int = 1) -> str:
         """Build Arc.dev URL with technology filters and pagination"""
@@ -324,10 +288,8 @@ class ArcJobScraper:
             # Setup driver
             self.setup_driver()
 
-            # Get existing URLs from Google Sheets
-            print("📊 Loading existing URLs from Google Sheets...")
-            existing_urls = self.get_existing_urls_from_sheets()
-            print(f"✅ Loaded {len(existing_urls)} existing URLs")
+            # Initialize with empty existing URLs (duplicates are handled by Django API)
+            existing_urls = []
 
             # Initialize aggregated data
             all_jobs_data = {
@@ -389,12 +351,12 @@ class ArcJobScraper:
                 # Update existing URLs to avoid duplicates in next pages
                 existing_urls.extend(jobs_data["apply_url"])
 
-            # Save all jobs to Google Sheets
+            # Save all jobs to Django database via API
             if all_jobs_data["company_name"]:
                 print(
-                    f"\n💾 Saving {len(all_jobs_data['company_name'])} total jobs to Google Sheets..."
+                    f"\n💾 Saving {len(all_jobs_data['company_name'])} total jobs to Django database..."
                 )
-                self.save_to_google_sheets(all_jobs_data)
+                self.save_to_django(all_jobs_data)
 
             success_msg = (
                 f"Successfully scraped {total_jobs_added} new jobs from {page_num + 1} pages"
@@ -441,7 +403,7 @@ def scrape_arc_jobs(
     query: str = "python", days: int = 7, headless: bool = True, max_pages: int = 3
 ) -> Dict:
     """
-    Scrape Arc.dev jobs with pagination and Google Sheets integration
+    Scrape Arc.dev jobs with pagination and Django API integration
 
     Args:
         query: Technology to search for (python, django, react, etc.)

@@ -218,7 +218,6 @@ from datetime import datetime, timedelta
 
 import django
 import requests
-import undetected_chromedriver as uc
 from bs4 import BeautifulSoup
 from dateutil.parser import parse
 from selenium import webdriver
@@ -398,31 +397,16 @@ def handle_recaptcha(driver, timeout=10):
         return False
 
 
-def get_driver(driver_type=""):
-    if driver_type == "uc" or driver_type == "UC":
-        PROXY = None
-        HEADLESS = False
-        options = uc.ChromeOptions()
-        options.add_argument("--no-sandbox")
-        options.add_argument("--start-maximized")
-        options.add_argument("--disable-dev-shm-usage")
-        options.add_argument("--disable-blink-features=AutomationControlled")
-        options.add_argument("--disable-popup-blocking")
-        if HEADLESS:
-            options.add_argument("--headless=new")
-        if PROXY:
-            options.add_argument(f"--proxy-server={PROXY}")
+def get_driver(driver_type: str = "", **kwargs):
+    """Compatibility wrapper for the shared driver factory.
 
-        driver = uc.Chrome(options=options)
-        return driver
+    Keep all cron scripts importing `get_driver` from this module working,
+    while the real implementation lives in `cron_utils.driver`.
+    """
 
-    else:
-        options = webdriver.ChromeOptions()
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-dev-shm-usage")
-        service = Service(Constants.DRIVER_LOCATION)
-        driver = webdriver.Chrome(service=service, options=options)
-        return options, driver
+    from .driver import get_driver as _get_driver
+
+    return _get_driver(driver_type, **kwargs)
 
 
 month_corrections = Constants.MONTH_CORRECTION_MAP

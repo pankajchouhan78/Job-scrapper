@@ -3,23 +3,21 @@ from datetime import datetime, timedelta
 
 import requests
 from bs4 import BeautifulSoup
-from selenium import webdriver
+from bs4.exceptions import FeatureNotFound
+
+from cron.cron_utils import get_driver
 
 
 def djangogigs():
-    driver_location = "/usr/bin/chromedriver"
-    binary_location = "/usr/bin/google-chrome"
-    options = webdriver.ChromeOptions()
-    options.add_argument("--headless")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.binary_location = binary_location
-    driver = webdriver.Chrome(executable_path=driver_location, chrome_options=options)
+    driver = get_driver(headless=True, return_options=False)
     url = "https://djangogigs.com"
 
     driver.get(url)
     html_content = driver.page_source
-    soup = BeautifulSoup(html_content, "html5lib")
+    try:
+        soup = BeautifulSoup(html_content, "html5lib")
+    except FeatureNotFound:
+        soup = BeautifulSoup(html_content, "html.parser")
     data = soup.find("div", attrs={"id": "list-content"}).find_all("article")
     apply_urls = ""
     errro_url = ""
@@ -72,9 +70,20 @@ def djangogigs():
     if data_list:
         json_data = json.dumps(data_list)
         headers = {"Content-Type": "application/json"}
-        response = requests.post(
-            "https://api.localhost:8000.co/scraping/alljobs/", data=json_data, headers=headers
-        )
+
+        try:
+            from cron.cron_utils.constants import Constants
+
+            api_url = getattr(
+                Constants, "JOB_POST_API_LOCAL", "http://127.0.0.1:8000/scraping/alljobs/"
+            )
+        except Exception:
+            api_url = "http://127.0.0.1:8000/scraping/alljobs/"
+
+        try:
+            requests.post(api_url, data=json_data, headers=headers, timeout=30)
+        except requests.exceptions.RequestException as e:
+            print(f"Warning: Failed to POST results to {api_url}: {e}")
 
 
 djangogigs()
