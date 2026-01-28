@@ -154,7 +154,7 @@ class Job(models.Model):
     apply_urls.short_description = "Apply Url"
 
     def __str__(self):
-        return self.job_title
+        return self.job_title or "Untitled Job"
 
 
 class Cron(models.Model):

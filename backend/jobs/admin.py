@@ -58,7 +58,11 @@ class AdminJob(admin.ModelAdmin):
         return queryset
 
     def users(self, obj):
-        return ",".join([i.name for i in obj.applied_from.all()])
+        # Note: Job model doesn't have applied_from field
+        # This method returns empty string for now
+        # TODO: Add proper relationship if needed
+        return ""
+        # return ",".join([i.name for i in obj.applied_from.all()])
         # return mark_safe('<select>{}</select>'.format(''.join(f'<option value={users.name}>{users.name}</option>' for users in obj.applied_from.all())))
 
     def post_date(self, obj):
